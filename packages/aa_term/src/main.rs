@@ -179,6 +179,10 @@ struct App {
     title_bar: title_bar::TitleBar,
     /// 窗口有没有焦点 —— 标题栏失焦要变暗（上游在 linux/freebsd 上这么分）。
     focused: bool,
+    /// 窗口是否全屏（Resized 时向 iced 查询 Mode；全屏时窗口按钮隐藏）。
+    window_fullscreen: bool,
+    /// 窗口按钮布局 —— 启动时读一次系统配置（kwinrc/gsettings），别每帧读。
+    button_layout: WindowButtonLayout,
     /// 标题栏上一次按下的（时间, 位置）—— iced 的鼠标事件不带 click count，
     /// 双击只能自己跟踪（间隔/位移阈值见 `DOUBLE_CLICK_*`）。
     last_title_bar_press: Option<(std::time::Instant, iced::Point)>,
@@ -253,6 +257,8 @@ enum Message {
     ResizeWindow(iced::window::Direction),
     /// 窗口焦点变了（标题栏底色跟着变）。
     FocusChanged(bool),
+    /// 窗口模式变化（全屏进/出）—— Resized 驱动的查询结果。
+    ModeChanged(iced::window::Mode),
     /// 侧边栏发来的消息（新建线程、打开某条）。
     ///
     /// 与 `Search` 同样整条搬进来：栏/侧边栏的消息集合会变，拆成几个变体就得在
@@ -436,6 +442,8 @@ impl App {
                 menu: None,
                 title_bar: title_bar_at_cwd(),
                 focused: true,
+                window_fullscreen: false,
+                button_layout: WindowButtonLayout::read_from_system(),
                 last_title_bar_press: None,
                 keymap: default_keymap(),
             },
@@ -808,6 +816,13 @@ impl App {
                 tracing::debug!(?direction, "缩放窗口");
                 return window_task(move |id| iced::window::drag_resize(id, direction));
             }
+            Message::ModeChanged(mode) => {
+                let fullscreen = matches!(mode, iced::window::Mode::Fullscreen);
+                if self.window_fullscreen != fullscreen {
+                    tracing::debug!(fullscreen, "窗口模式变化");
+                    self.window_fullscreen = fullscreen;
+                }
+            }
             Message::FocusChanged(focused) => {
                 tracing::debug!(focused, "窗口焦点变化");
                 self.focused = focused;
@@ -1074,6 +1089,9 @@ impl App {
                 // 窗口最小化时尺寸归零。让终端也 resize 到 0 列会让内核接受但内容
                 // 全部错乱，恢复时还要再排一次 —— 这道判断在 `sync_geometry` 里。
                 self.sync_geometry();
+                // 全屏切换必然伴随 resize：向 iced 查询 Mode（iced 没有
+                // ModeChanged 事件，只能 Resized 驱动查询）。
+                return window_task(|id| iced::window::mode(id).map(Message::ModeChanged));
             }
         }
         Task::none()
@@ -1245,9 +1263,10 @@ impl App {
             .right(title_bar::sign_in_button(&self.theme, Message::TitleBar))
             .right(title_bar::user_menu_button(&self.theme, Message::TitleBar))
             .window_controls(true)
+            .fullscreen(self.window_fullscreen)
             // 跟随系统的按钮布局（KDE kwinrc / GNOME gsettings，启动时读一次）：
             // 用户的 KWin 是 ButtonsOnLeft=XAI —— 三键在左，不跟随就会画错边。
-            .button_layout(WindowButtonLayout::read_from_system())
+            .button_layout(self.button_layout)
             .on_drag(Message::DragWindow)
             .on_window_control(Message::WindowControl)
             .into_element();
@@ -1852,6 +1871,9 @@ mod tests {
             // 空标题栏：不读 cwd，测试才可复现（要用项目名的测试自己造）。
             title_bar: title_bar::TitleBar::new(),
             focused: true,
+            window_fullscreen: false,
+            // 测试确定性：不读真实系统配置。
+            button_layout: WindowButtonLayout::linux_default(),
             last_title_bar_press: None,
             keymap: default_keymap(),
         }
@@ -2873,6 +2895,35 @@ mod tests {
         ] {
             assert!(ui.find(control.id()).is_ok(), "应有窗口按钮 {control:?}");
         }
+    }
+
+    /// 全屏时窗口按钮整体隐藏（上游 `PlatformTitleBar::render` 的
+    /// `is_fullscreen()` 门控：全屏没有最小化/最大化的语义，按钮会盖住
+    /// 内容边缘），退出全屏恢复。
+    #[test]
+    fn window_controls_hide_in_fullscreen() {
+        let mut app = test_app();
+        app.window_fullscreen = true;
+        {
+            let mut ui = iced_test::simulator(app.view());
+            for control in [
+                WindowControl::Minimize,
+                WindowControl::Maximize,
+                WindowControl::Close,
+            ] {
+                assert!(
+                    ui.find(control.id()).is_err(),
+                    "全屏不该有窗口按钮 {control:?}"
+                );
+            }
+        }
+
+        app.window_fullscreen = false;
+        let mut ui = iced_test::simulator(app.view());
+        assert!(
+            ui.find(WindowControl::Close.id()).is_ok(),
+            "退出全屏后恢复窗口按钮"
+        );
     }
 
     /// 点 ☰（收起态应用菜单）弹出第一个菜单 —— 上游 `entries[0]` 是 app name
