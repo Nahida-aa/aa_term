@@ -2755,13 +2755,18 @@ mod tests {
         assert!(ui.find("feature/标题栏").is_ok(), "应画出分支");
     }
 
-    /// 窗口按钮是自绘的（CSD 才有）：最小化/最大化/关闭三个字形。
+    /// 窗口按钮是自绘的（CSD 才有）：最小化/最大化/关闭三枚
+    /// （图标是 SVG，没有可查的文本，按控件 id 找）。
     #[test]
     fn the_window_buttons_are_drawn_on_the_right() {
         let app = test_app();
         let mut ui = iced_test::simulator(app.view());
-        for glyph in ["\u{2212}", "\u{25a1}", "\u{2715}"] {
-            assert!(ui.find(glyph).is_ok(), "应有窗口按钮 {glyph:?}");
+        for control in [
+            WindowControl::Minimize,
+            WindowControl::Maximize,
+            WindowControl::Close,
+        ] {
+            assert!(ui.find(control.id()).is_ok(), "应有窗口按钮 {control:?}");
         }
     }
 
