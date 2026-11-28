@@ -3,3 +3,5 @@
 .cursor/rules/skill-context.md
 .windsurf/rules/skill-context.md
 .claude/commands/
+
+*.local.md
