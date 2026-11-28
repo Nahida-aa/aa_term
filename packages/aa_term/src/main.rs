@@ -272,7 +272,9 @@ fn main() -> iced::Result {
         .window(window_settings())
         .subscription(App::subscription)
         // `Font` 只是 family/weight/style 的**描述**，字体文件要另行注册。
-        .default_font(iced::Font::MONOSPACE);
+        // 默认字体 = UI 字体（sans）：标题栏/菜单/侧边栏与 zed 同字形；
+        // 终端画布的 fill_text 显式用 MONOSPACE，不受这里影响。
+        .default_font(ui_font());
 
     // 等宽字体注册：iced 自带比例字体，不换会导致列对不齐。
     //
@@ -308,6 +310,30 @@ fn init_tracing() {
 ///
 /// 找不到就返回空：iced 会回退到系统等宽字体，网格仍对得齐，只是没有
 /// bold/italic 变体。
+/// UI 字体族名 —— zed 的 UI 文字用 "Zed Plex Sans"，其实现是捆绑的
+/// IBM Plex Sans（`text_system.rs:1283` 的映射）。aa-term 嵌入同名字体
+/// 文件（assets/fonts/ibm-plex-sans/，OFL 许可随附），标题栏/菜单/侧边栏
+/// 的文字与 zed 同字形。
+pub const UI_FONT_FAMILY: &str = "IBM Plex Sans";
+
+fn ui_font() -> iced::Font {
+    iced::Font::with_name(UI_FONT_FAMILY)
+}
+
+/// 加载 UI 字体（IBM Plex Sans 四个字重/斜体变体）。
+///
+/// **必须注册全套**：bold/italic 靠换字形文件实现，缺变体会让 cosmic-text
+/// 合成假字形（与 mono 那套同一个坑）。
+fn load_ui_family() -> Vec<Vec<u8>> {
+    // include_bytes! 只收字面量路径，四个变体逐个列出（缺一个编译期即报错）。
+    vec![
+        include_bytes!("../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf").to_vec(),
+        include_bytes!("../assets/fonts/ibm-plex-sans/IBMPlexSans-SemiBold.ttf").to_vec(),
+        include_bytes!("../assets/fonts/ibm-plex-sans/IBMPlexSans-Italic.ttf").to_vec(),
+        include_bytes!("../assets/fonts/ibm-plex-sans/IBMPlexSans-SemiBoldItalic.ttf").to_vec(),
+    ]
+}
+
 fn load_mono_family() -> Vec<Vec<u8>> {
     const BASE: [(&str, [&str; 4]); 3] = [
         (
