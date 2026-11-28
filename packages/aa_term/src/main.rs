@@ -989,13 +989,9 @@ impl App {
             }
             Message::Wheel(delta) => {
                 tracing::trace!(?delta, "滚轮 → shell");
-                // 像素增量按一个 cell 高折算成行数；行增量直接用。
                 let (_, line_height) =
                     aa_terminal_iced::cell_size(aa_terminal_iced::BASE_FONT_SIZE);
-                let lines = match delta {
-                    iced::mouse::ScrollDelta::Lines { y, .. } => -y,
-                    iced::mouse::ScrollDelta::Pixels { y, .. } => -y / line_height,
-                };
+                let lines = wheel_lines(delta, line_height);
                 if let Some(session) = SESSION.get() {
                     session
                         .lock()
@@ -1589,6 +1585,20 @@ fn on_mouse_event(
     }
 }
 
+/// 滚轮增量 → 行数。正数 = 向上（露出更早的内容），与 [`Session::scroll`]
+/// 的约定一致。
+///
+/// 符号来源：winit（iced 原样透传，见 `iced_winit::conversion`）的 y 为**正**
+/// 表示「内容向下移动」—— 即露出更早的内容；`Session::scroll` 的正数也是
+/// 「往上」。两边同向，直接用，**不要再取负** —— 取了方向整个就反了
+/// （修过的一个 bug：滚轮上下颠倒）。像素增量按一个 cell 高折算成行数。
+fn wheel_lines(delta: iced::mouse::ScrollDelta, line_height: f32) -> f32 {
+    match delta {
+        iced::mouse::ScrollDelta::Lines { y, .. } => y,
+        iced::mouse::ScrollDelta::Pixels { y, .. } => y / line_height,
+    }
+}
+
 /// 窗口事件 → 消息。
 fn on_window_event(
     event: iced::Event,
@@ -1669,6 +1679,26 @@ mod tests {
     /// 终端主体的尺寸（窗口去掉标题栏）—— 与 [`App::terminal_size`] 同一份算法。
     fn body_size() -> iced::Size {
         iced::Size::new(INITIAL_WIDTH, INITIAL_HEIGHT - title_bar_height())
+    }
+
+    /// 滚轮方向约定：winit 的 y 为正（内容向下移动 = 露出更早的内容）就该
+    /// 得到正行数。曾把换算写成 `-y`，两边约定撞了个满怀，方向整个反了。
+    #[test]
+    fn the_wheel_reports_positive_lines_when_winit_reports_positive_y() {
+        let line_height = 20.;
+        assert!(
+            wheel_lines(iced::mouse::ScrollDelta::Lines { x: 0., y: 1. }, line_height) > 0.,
+            "滚轮向上（y>0）应得正行数 = 向上看历史"
+        );
+        assert!(
+            wheel_lines(iced::mouse::ScrollDelta::Lines { x: 0., y: -1. }, line_height) < 0.,
+            "滚轮向下（y<0）应得负行数 = 向下贴回最新输出"
+        );
+        assert_eq!(
+            wheel_lines(iced::mouse::ScrollDelta::Pixels { x: 0., y: 40. }, line_height),
+            2.,
+            "像素增量按一个 cell 高折算"
+        );
     }
 
     fn geometry() -> GridGeometry {
