@@ -28,7 +28,7 @@ use aa_terminal_core::{
     BlinkEpoch, BlinkState, RESUME_AFTER_PAUSING, ScrollAmount, Session, Terminal, TerminalPalette,
 };
 use aa_terminal_core::{PtyEvent, TerminalEvent as Event, WindowSize};
-use aa_terminal_iced::TerminalSearch;
+use aa_terminal_iced::{TerminalSearch, hsla_to_color};
 use aa_ui_iced::{ContextMenu, ContextMenuEntry, WindowControl};
 use chrono::Utc;
 use iced::keyboard::Key;
@@ -1038,7 +1038,8 @@ impl App {
     ///
     /// 停靠在右边时是 0 —— 那时终端仍在窗口左侧，只是右侧少了一块。
     ///
-    /// 手柄那 6px 也算进去：它夹在两者之间，不归任何一方画。
+    /// 手柄那 6px 也算进去：它涂的是主区底色（见 [`MultiWorkspace::layout`]），
+    /// 看上去是终端的一部分，几何上仍在画布之前。
     fn sidebar_inset(&self) -> f32 {
         let sidebar = self.multi_workspace.sidebar_render_state();
         if sidebar.open && !sidebar.side.is_right() {
@@ -1146,6 +1147,9 @@ impl App {
         let body = self.multi_workspace.layout(
             &self.theme,
             self.main_view(),
+            // 手柄那 6px 用主区底色涂掉，不然露出窗口底色成一条缝。取色走
+            // 终端画布的同一处来源（`hsla_to_color`），保证逐像素同色。
+            hsla_to_color(self.palette.background),
             Message::SidebarResizeStart,
             Message::SidebarResetWidth,
             Message::Sidebar,
@@ -1687,15 +1691,24 @@ mod tests {
     fn the_wheel_reports_positive_lines_when_winit_reports_positive_y() {
         let line_height = 20.;
         assert!(
-            wheel_lines(iced::mouse::ScrollDelta::Lines { x: 0., y: 1. }, line_height) > 0.,
+            wheel_lines(
+                iced::mouse::ScrollDelta::Lines { x: 0., y: 1. },
+                line_height
+            ) > 0.,
             "滚轮向上（y>0）应得正行数 = 向上看历史"
         );
         assert!(
-            wheel_lines(iced::mouse::ScrollDelta::Lines { x: 0., y: -1. }, line_height) < 0.,
+            wheel_lines(
+                iced::mouse::ScrollDelta::Lines { x: 0., y: -1. },
+                line_height
+            ) < 0.,
             "滚轮向下（y<0）应得负行数 = 向下贴回最新输出"
         );
         assert_eq!(
-            wheel_lines(iced::mouse::ScrollDelta::Pixels { x: 0., y: 40. }, line_height),
+            wheel_lines(
+                iced::mouse::ScrollDelta::Pixels { x: 0., y: 40. },
+                line_height
+            ),
             2.,
             "像素增量按一个 cell 高折算"
         );

@@ -224,6 +224,11 @@ impl<S: Sidebar> MultiWorkspace<S> {
     /// `main` 由宿主排好递进来；侧边栏由本函数自己渲染（`Sidebar::view`），再用
     /// `map` 把它的消息并进宿主的消息类型。侧边栏没挂或没展开时原样返回 `main`。
     ///
+    /// `main_background` 是主区的底色：手柄那 6px 是真实布局空间，不涂色就会
+    /// 露出窗口底色，成为侧边栏与主区之间一条缝 —— 上游的手柄是浮在内容边缘
+    /// 的 overlay（gpui 有绝对定位），iced 摆不进行里，只能拿实色把这段填上。
+    /// 分隔线不归这里画：侧边栏自己有一条贴边的 1px `rule`（见 `sidebar::view`）。
+    ///
     /// 手柄的**拖拽过程**不在这里处理：iced 的手柄控件只在指针位于 6px 命中区内
     /// 时才收得到事件，拖快了就跟丢。所以这里只在按下时报一条消息，由宿主用全局
     /// 指针事件跟着走（与 app 里拖滚动条是同一套做法）。
@@ -231,6 +236,7 @@ impl<S: Sidebar> MultiWorkspace<S> {
         &'a self,
         theme: &'a AppTheme,
         main: Element<'a, Message>,
+        main_background: iced::Color,
         on_resize_start: Message,
         on_reset_width: Message,
         map: impl Fn(S::Message) -> Message + 'a,
@@ -240,9 +246,13 @@ impl<S: Sidebar> MultiWorkspace<S> {
         };
 
         let handle = mouse_area(
-            Space::new()
+            iced::widget::container(Space::new())
                 .width(Length::Fixed(SIDEBAR_RESIZE_HANDLE_SIZE))
-                .height(Fill),
+                .height(Fill)
+                .style(move |_| iced::widget::container::Style {
+                    background: Some(main_background.into()),
+                    ..iced::widget::container::Style::default()
+                }),
         )
         .interaction(iced::mouse::Interaction::ResizingHorizontally)
         .on_press(on_resize_start)
@@ -266,6 +276,9 @@ mod tests {
 
     /// 布局要透给侧边栏的主题；深浅两套的取值由 aa_theme_iced 自己测。
     static THEME: std::sync::LazyLock<AppTheme> = std::sync::LazyLock::new(AppTheme::dark);
+
+    /// 测试里递给 `layout` 的主区底色（随便一个可辨认的颜色，布局测试不看它）。
+    const MAIN_BG: iced::Color = iced::Color::from_rgb8(0x24, 0x27, 0x3a);
 
     /// 测试替身。Zed 的同名替身是 `agent_ui::test_support::TestWorkspaceSidebar`；
     /// 我们的 `Sidebar` 只需实现 `view` 与宽度两项。
@@ -382,7 +395,8 @@ mod tests {
     fn a_closed_sidebar_leaves_only_the_main_view() {
         let multi_workspace = workspace(SidebarSide::Left);
         let main: Element<'_, ()> = text("主区").into();
-        let mut ui = iced_test::simulator(multi_workspace.layout(&THEME, main, (), (), |_| ()));
+        let mut ui =
+            iced_test::simulator(multi_workspace.layout(&THEME, main, MAIN_BG, (), (), |_| ()));
         assert!(ui.find("主区").is_ok());
         assert!(ui.find("侧边栏").is_err(), "关着的时候不该渲染侧边栏");
     }
@@ -392,7 +406,8 @@ mod tests {
         let mut multi_workspace = workspace(SidebarSide::Left);
         multi_workspace.open_sidebar();
         let main: Element<'_, ()> = text("主区").into();
-        let mut ui = iced_test::simulator(multi_workspace.layout(&THEME, main, (), (), |_| ()));
+        let mut ui =
+            iced_test::simulator(multi_workspace.layout(&THEME, main, MAIN_BG, (), (), |_| ()));
         assert!(ui.find("主区").is_ok());
         assert!(ui.find("侧边栏").is_ok(), "开着的时候应渲染侧边栏");
     }
