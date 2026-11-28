@@ -421,6 +421,12 @@ impl<Message> canvas::Program<Message> for TerminalGrid<'_> {
         let (cell_width, line_height) = (self.metrics.cell_width, self.metrics.line_height);
         let geometry = geometry_for(bounds.size(), self.metrics);
 
+        // iced 0.14 的 canvas 控件在渲染几何时**已经**套了平移
+        // （`Canvas::draw` 里 `with_translation(bounds.x, bounds.y)`），这里的
+        // 绘制坐标必须是控件局部坐标；再用绝对坐标等于平移两次，画布顶部
+        // （标题栏下面那一块）没人画，透出窗口底色。bounds 只取尺寸，原点归零。
+        let bounds = Rectangle::new(IcedPoint::ORIGIN, bounds.size());
+
         let mut frame = Frame::new(renderer, bounds.size());
         let origin = IcedPoint::new(bounds.x, bounds.y);
 
@@ -1022,6 +1028,43 @@ mod golden_tests {
                 .expect("比对金色图失败"),
             "渲染结果与金色图不符。若确认是新预期，删掉 tests/golden/ 下的 \
              plain_shell-*.png 重跑以重新生成。"
+        );
+    }
+
+    /// 画布不在窗口原点时，绘制也要从画布自己的左上角开始。
+    ///
+    /// 真实窗口里画布头上压着标题栏（原点 y ≠ 0），旁边可能还有侧边栏
+    /// （x ≠ 0）。iced 0.14 的 canvas 控件渲染几何时自带平移
+    /// （`Canvas::draw` 里的 `with_translation`），绘制坐标必须用控件局部
+    /// 坐标；用绝对坐标就是平移两次 —— 内容整体下坠/右坠，画布顶部露出
+    /// 一条没人画的底色（用户看到的「标题栏和终端之间的灰色区域」）。
+    ///
+    /// 上面的 `plain_shell` 测不出来：单独渲染时画布就在原点，双倍平移
+    /// 是恒等变换。这里垫一条 34px 的占位（模拟标题栏）让画布落在
+    /// `(0, 34)`，把这条路径钉进 golden 图。
+    #[test]
+    fn an_offset_canvas_paints_from_its_own_top_left_corner() {
+        let metrics = CellMetrics::measure(iced::Font::MONOSPACE, BASE_FONT_SIZE);
+        let geometry = geometry_for(Size::new(360., 150.), metrics);
+
+        let palette = tests::palette();
+        let mut terminal = Terminal::for_test(window_size_from(&geometry));
+        terminal.feed(b"$ echo offset\r\n");
+
+        // 顶部 34px 占位模拟标题栏；画布被推到 (0, 34)。
+        let mut ui = iced_test::simulator(iced::widget::column![
+            iced::widget::space::vertical().height(34.),
+            view::<()>(&terminal, &palette, true, metrics),
+        ]);
+        let snapshot = ui.snapshot(&iced::Theme::Dark).expect("应能渲染出一帧");
+
+        assert!(
+            snapshot
+                .matches_image("tests/golden/offset_shell.png")
+                .expect("比对金色图失败"),
+            "画布偏移后的首行绘制位置与金色图不符（内容是否整体坠了一个 \
+             标题栏的高度？）。若确认是新预期，删掉 tests/golden/ 下的 \
+             offset_shell-*.png 重跑以重新生成。"
         );
     }
 }
