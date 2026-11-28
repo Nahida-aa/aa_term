@@ -30,7 +30,7 @@ use std::rc::Rc;
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{ContextMenu, ContextMenuEntry};
-use iced::widget::{button, container, row, svg, text};
+use iced::widget::{button, container, mouse_area, row, text};
 use iced::{Alignment, Element};
 
 /// 项目名的显示上限 —— 上游 `title_bar::MAX_PROJECT_NAME_LENGTH`。
@@ -384,30 +384,56 @@ pub fn branch_menu<'a, Message: Clone + 'a>(
         .entry(ContextMenuEntry::new("Branch Comparison").disabled())
 }
 
-/// 渲染标题栏内容（左边那一串）：应用菜单 ☰ + 项目名 + 分支。
+/// 渲染标题栏内容（左边那一串）：应用菜单 + 项目名 + 分支。
 ///
 /// 上游 Linux 默认把菜单栏**收起**成单个 ☰（`show_menus` 默认 false，
 /// `application_menu.rs` 的 collapsed 分支），点开的是**第一个菜单（File）**
-/// 的下拉 —— 收起态其余菜单鼠标不可达（只能方向键换到），照搬。
-/// 展开成整行的模式（`show_menus = true`）等 settings 系统建好再做。
+/// 的下拉；且只要有一个菜单部署着（`all_menus_shown` 含 `handle.is_deployed()`），
+/// 整条菜单栏就**展开**成 8 个菜单按钮 —— 点 ☰ 的视觉效果是「菜单栏展开了」，
+/// 收起菜单后回到单个 ☰。`menus_expanded` 由宿主按「菜单栏菜单是否开着」递入。
 ///
 /// 窗口框架（拖拽、窗口按钮）由 [`aa_ui_iced::TitleBar`] 提供 —— 宿主把这里的
 /// 结果塞进它的 `left` 插槽，user menu 按钮（[`user_menu_button`]）塞进 `right`。
 pub fn view<'a, Host: Clone + 'a>(
     state: &'a TitleBar,
     theme: &'a AppTheme,
+    menus_expanded: bool,
     on_message: impl Fn(Message) -> Host + 'a,
 ) -> Element<'a, Host> {
     let on_message: Rc<dyn Fn(Message) -> Host + 'a> = Rc::new(on_message);
 
-    // 收起态的应用菜单：单个 ☰（上游 `render_application_menu` 的 collapsed
-    // 分支，`IconButton` + `IconName::Menu`），点开 File 菜单的下拉。
-    let on_show = Rc::clone(&on_message);
-    let mut bar = row![ghost_icon_button(
-        aa_icons::IconName::Menu,
-        theme,
-        move || on_show(Message::ShowMenu(MenuKind::File)),
-    )];
+    let mut bar = row![].align_y(Alignment::Center).spacing(MENU_GAP);
+
+    if menus_expanded {
+        // 展开态：8 个菜单按钮 + 悬停换菜单（上游 `render_standard_menu` +
+        // `on_hover`；那条路只在「已经有一个菜单开着」时生效，宿主把守）。
+        for kind in MenuKind::ALL {
+            let on_message = Rc::clone(&on_message);
+            let on_hover = Rc::clone(&on_message);
+            // 包一层 `mouse_area` 只为了拿 `on_enter`（`button` 不发悬停消息）：
+            // 它先把事件交给里面的按钮，按钮没吃掉的才轮到自己，所以点击照旧。
+            bar = bar.push(
+                mouse_area(ghost_button(
+                    text(kind.label()).size(MENU_FONT_SIZE),
+                    theme,
+                    move || on_message(Message::ShowMenu(kind)),
+                ))
+                .on_enter(on_hover(Message::HoverMenu(kind))),
+            );
+        }
+    } else {
+        // 收起态：单个 ☰（上游 `render_application_menu` 的 collapsed 分支，
+        // `IconButton` + `IconName::Menu` + `IconSize::Small`），点开 File 菜单。
+        let on_show = Rc::clone(&on_message);
+        bar = bar.push(
+            aa_ui_iced::IconButton::new(
+                aa_icons::IconName::Menu,
+                Some(on_show(Message::ShowMenu(MenuKind::File))),
+            )
+            .icon_size(aa_ui_iced::IconSize::Small)
+            .into_element(theme),
+        );
+    }
 
     if let Some(name) = state.display_project_name() {
         let on_message = Rc::clone(&on_message);
@@ -450,13 +476,34 @@ pub fn user_menu_button<'a, Host: Clone + 'a>(
     on_message: impl Fn(Message) -> Host + 'a,
 ) -> Element<'a, Host> {
     // iced 的 `button` 不收 id；套零内边距容器挂上，测试按 id 找/点它。
-    container(ghost_icon_button(
-        aa_icons::IconName::ChevronDown,
-        theme,
-        move || on_message(Message::ShowUserMenu),
-    ))
+    container(
+        aa_ui_iced::IconButton::new(
+            aa_icons::IconName::ChevronDown,
+            Some(on_message(Message::ShowUserMenu)),
+        )
+        .icon_size(aa_ui_iced::IconSize::Small)
+        .into_element(theme),
+    )
     .id(user_menu_button_id())
     .into()
+}
+
+/// 右端的 Sign In 按钮（上游 `render_sign_in_button`：未登录且开了
+/// `show_sign_in` 时显示的文字按钮）。aa-term 还没有账号系统，**置灰**
+/// 占位 —— 形状与上游一致（`Button` 默认样式 + `LabelSize::Small`）。
+pub fn sign_in_button<'a, Host: Clone + 'a>(theme: &'a AppTheme) -> Element<'a, Host> {
+    let colors = theme.colors();
+    button(text("Sign In").size(MENU_FONT_SIZE))
+        .padding([2, 6])
+        .style(move |_, _| button::Style {
+            text_color: colors.text_muted,
+            border: iced::Border {
+                radius: 4.0.into(),
+                ..iced::Border::default()
+            },
+            ..button::Style::default()
+        })
+        .into()
 }
 
 /// user menu 触发按钮的控件 id。
@@ -512,41 +559,6 @@ fn ghost_button<'a, Host: Clone + 'a>(
             ..button::Style::default()
         })
         .into()
-}
-
-/// 菜单区图标的边长 —— 上游触发器是 `IconSize::Small`（`rems_from_px(14.)`）。
-const MENU_ICON_SIZE: f32 = 14.0;
-
-/// 图标版 ghost 按钮（上游 `IconButton` + `ButtonStyle::Subtle` 的对应物）：
-/// 同样的悬停底色与圆角，内容换成 aa_icons 的 SVG 图标。
-fn ghost_icon_button<'a, Host: Clone + 'a>(
-    icon: aa_icons::IconName,
-    theme: &'a AppTheme,
-    on_press: impl Fn() -> Host + 'a,
-) -> Element<'a, Host> {
-    let colors = theme.colors();
-    let handle = svg::Handle::from_memory(icon.svg_bytes().expect("菜单图标已内嵌"));
-    button(
-        svg::Svg::new(handle)
-            .width(MENU_ICON_SIZE)
-            .height(MENU_ICON_SIZE)
-            .style(move |_, _| svg::Style {
-                color: Some(colors.text),
-            }),
-    )
-    .padding([2, 6])
-    .on_press_with(on_press)
-    .style(move |_, status| button::Style {
-        background: matches!(status, button::Status::Hovered | button::Status::Pressed)
-            .then(|| colors.ghost_element_hover.into()),
-        text_color: colors.text,
-        border: iced::Border {
-            radius: 4.0.into(),
-            ..iced::Border::default()
-        },
-        ..button::Style::default()
-    })
-    .into()
 }
 
 /// 超长截断（上游用 `util::truncate_and_trailoff`）。
@@ -613,10 +625,11 @@ mod tests {
         dir
     }
 
+    /// 展开态（菜单开着时）8 个菜单按钮按 zed 顺序渲染。
     #[test]
     fn the_menu_bar_shows_zed_menus_in_order() {
         let bar = title_bar();
-        let mut ui = iced_test::simulator(view(&bar, &THEME, |message| message));
+        let mut ui = iced_test::simulator(view(&bar, &THEME, true, |message| message));
         for kind in MenuKind::ALL {
             assert!(
                 ui.find(kind.label()).is_ok(),
@@ -626,13 +639,29 @@ mod tests {
         }
     }
 
+    /// 展开态点某个菜单，报出是哪一个（宿主据此弹它的下拉）。
     #[test]
     fn clicking_a_menu_reports_which_one() {
         let bar = title_bar();
-        let mut ui = iced_test::simulator(view(&bar, &THEME, |message| message));
+        let mut ui = iced_test::simulator(view(&bar, &THEME, true, |message| message));
         assert!(ui.click("View").is_ok(), "点得到 View");
         let messages: Vec<Message> = ui.into_messages().collect();
         assert_eq!(messages, vec![Message::ShowMenu(MenuKind::View)]);
+    }
+
+    /// 收起态（默认）：菜单名不是常显按钮，只有一个 ☰ 图标按钮 —— 它没有
+    /// 可查的文本，只查菜单名缺席。
+    #[test]
+    fn the_menu_bar_collapses_into_a_hamburger_by_default() {
+        let bar = title_bar();
+        let mut ui = iced_test::simulator(view(&bar, &THEME, false, |message| message));
+        for kind in MenuKind::ALL {
+            assert!(
+                ui.find(kind.label()).is_err(),
+                "收起态不该有常显的 {} 按钮",
+                kind.label()
+            );
+        }
     }
 
     #[test]
@@ -692,7 +721,7 @@ mod tests {
     #[test]
     fn the_project_name_and_branch_are_shown() {
         let bar = title_bar();
-        let mut ui = iced_test::simulator(view(&bar, &THEME, |message| message));
+        let mut ui = iced_test::simulator(view(&bar, &THEME, false, |message| message));
 
         // 夹具的目录名带进程号/线程号，超过上限会被截断 —— 查的就是画出来的那个
         // 名字（顺带钉住截断行为）。
@@ -707,13 +736,13 @@ mod tests {
     fn clicking_the_project_name_and_branch_reports_the_right_menu() {
         let bar = title_bar();
 
-        let mut ui = iced_test::simulator(view(&bar, &THEME, |message| message));
+        let mut ui = iced_test::simulator(view(&bar, &THEME, false, |message| message));
         let name = bar.display_project_name().expect("有项目名");
         assert!(ui.click(name.as_str()).is_ok());
         let messages: Vec<Message> = ui.into_messages().collect();
         assert_eq!(messages, vec![Message::ShowProjectMenu]);
 
-        let mut ui = iced_test::simulator(view(&bar, &THEME, |message| message));
+        let mut ui = iced_test::simulator(view(&bar, &THEME, false, |message| message));
         assert!(ui.click("feature/标题栏").is_ok());
         let messages: Vec<Message> = ui.into_messages().collect();
         assert_eq!(messages, vec![Message::ShowBranchMenu]);

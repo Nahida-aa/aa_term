@@ -1172,15 +1172,23 @@ impl App {
         // 标题栏在最上面，占满整个窗口宽度（侧边栏在它下面 —— 上游也是这么摆的）：
         // 窗口框架在 `aa_ui_iced::TitleBar`，内容（菜单栏、项目名、分支）在
         // `title_bar` crate。窗口按钮只有自绘装饰（CSD）时才该画，我们正是 CSD。
+        // 菜单栏的菜单开着时整条**展开**成 8 个菜单按钮（上游 `all_menus_shown`
+        // 含 `handle.is_deployed()`），收起时只有一个 ☰。
+        let menus_expanded = self
+            .menu
+            .as_ref()
+            .is_some_and(|menu| matches!(menu.source, MenuSource::MenuBar(_)));
         let title_bar = aa_ui_iced::TitleBar::new(&self.theme)
             .focused(self.focused)
             .text_size(TITLE_BAR_TEXT_SIZE)
             .left(title_bar::view(
                 &self.title_bar,
                 &self.theme,
+                menus_expanded,
                 Message::TitleBar,
             ))
-            // user menu 在内容行右端（上游右组里最靠后的那个按钮）。
+            // 右组（上游顺序：… → Sign In → user menu）。
+            .right(title_bar::sign_in_button(&self.theme))
             .right(title_bar::user_menu_button(&self.theme, Message::TitleBar))
             .window_controls(true)
             // 跟随系统的按钮布局（KDE kwinrc / GNOME gsettings，启动时读一次）：
@@ -2850,6 +2858,75 @@ mod tests {
         assert!(app.menu.is_some());
         let _ = app.update(Message::TitleBar(title_bar::Message::ShowUserMenu));
         assert!(app.menu.is_none(), "第二次点击应收起");
+    }
+
+    /// 点 ☰ 后菜单栏**展开**成整行（上游 `all_menus_shown` 含 `handle.is_deployed()`：
+    /// 菜单部署着，8 个菜单按钮都渲染），关掉菜单回到收起态。
+    #[test]
+    fn opening_a_menu_expands_the_menu_bar() {
+        let mut app = test_app();
+        {
+            let mut collapsed = iced_test::simulator(app.view());
+            assert!(collapsed.find("View").is_err(), "收起态没有菜单名按钮");
+            assert!(
+                collapsed.find(title_bar::user_menu_button_id()).is_ok(),
+                "收起态有 ☰ 与右组"
+            );
+        }
+
+        // ☰ 开 File → 展开成整行。
+        let _ = app.update(Message::TitleBar(title_bar::Message::ShowMenu(
+            title_bar::MenuKind::File,
+        )));
+        {
+            let mut expanded = iced_test::simulator(app.view());
+            for label in ["Edit", "Selection", "View", "Help"] {
+                assert!(expanded.find(label).is_ok(), "展开态应有 {label}");
+            }
+        }
+
+        // Esc 收掉菜单 → 回到收起态。
+        let _ = app.update(pressed(Key::Named(Named::Escape), Modifiers::default()));
+        let mut collapsed_again = iced_test::simulator(app.view());
+        assert!(collapsed_again.find("View").is_err(), "关菜单后回到收起态");
+    }
+
+    /// 展开态里悬停别的菜单会换过去（上游 `render_standard_menu` 的 `on_hover`）。
+    #[test]
+    fn hovering_another_menu_button_reports_it() {
+        let mut app = test_app();
+        let _ = app.update(Message::TitleBar(title_bar::Message::ShowMenu(
+            title_bar::MenuKind::File,
+        )));
+
+        let messages: Vec<Message> = {
+            let mut ui = iced_test::simulator(app.view());
+            let bounds = ui
+                .find("View")
+                .expect("应找到 View 按钮")
+                .visible_bounds()
+                .expect("View 按钮应可见");
+            ui.point_at(bounds.center());
+            ui.simulate([iced::Event::Mouse(iced::mouse::Event::CursorMoved {
+                position: bounds.center(),
+            })]);
+            ui.into_messages().collect()
+        };
+        assert!(
+            messages.iter().any(|message| matches!(
+                message,
+                Message::TitleBar(title_bar::Message::HoverMenu(title_bar::MenuKind::View))
+            )),
+            "悬停 View 应报 HoverMenu(View)：{messages:?}"
+        );
+    }
+
+    /// Sign In 按钮照上游未登录形态显示（aa-term 无账号系统，置灰占位）。
+    #[test]
+    fn the_sign_in_button_shows_when_signed_out() {
+        let app = test_app();
+        let mut ui = iced_test::simulator(app.view());
+        assert!(ui.find("Sign In").is_ok(), "未登录应有 Sign In 按钮");
     }
 
     /// 菜单条目走的是同一批动作：`Toggle Sidebar` 真的收起/展开侧边栏。
