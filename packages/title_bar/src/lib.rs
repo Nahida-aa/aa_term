@@ -31,7 +31,7 @@ use std::rc::Rc;
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{ContextMenu, ContextMenuEntry};
-use iced::widget::{button, container, mouse_area, row, text};
+use iced::widget::{container, mouse_area, row};
 use iced::{Alignment, Element};
 
 /// 项目名的显示上限 —— 上游 `title_bar::MAX_PROJECT_NAME_LENGTH`。
@@ -438,54 +438,48 @@ pub fn view<'a, Host: Clone + 'a>(
             // 包一层 `mouse_area` 只为了拿 `on_enter`（`button` 不发悬停消息）：
             // 它先把事件交给里面的按钮，按钮没吃掉的才轮到自己，所以点击照旧。
             bar = bar.push(
-                mouse_area(ghost_button(
-                    text(kind.label()).size(MENU_FONT_SIZE),
-                    theme,
-                    move || on_message(Message::ShowMenu(kind)),
-                ))
+                mouse_area(
+                    aa_ui_iced::Button::new(
+                        kind.label(),
+                        Some(on_message(Message::ShowMenu(kind))),
+                    )
+                    .into_element(theme),
+                )
                 .on_enter(on_hover(Message::HoverMenu(kind))),
             );
         }
     } else {
         // 收起态：单个 ☰（上游 `render_application_menu` 的 collapsed 分支，
-        // `IconButton` + `IconName::Menu` + `IconSize::Small`），点开 File 菜单。
+        // `IconButton` + `IconName::Menu`）。图标用 Medium(16px) 而非上游的
+        // Small(14px)：resvg 在 14px 下三条线落在半像素上，中间那条被抗锯齿
+        // 摊薄发暗；16px 三线全落整数像素，颜色均匀。
         let on_show = Rc::clone(&on_message);
         bar = bar.push(
             aa_ui_iced::IconButton::new(
                 aa_icons::IconName::Menu,
                 Some(on_show(Message::ShowMenu(MenuKind::App))),
             )
-            .icon_size(aa_ui_iced::IconSize::Small)
+            .icon_size(aa_ui_iced::IconSize::Medium)
             .into_element(theme),
         );
     }
 
     if let Some(name) = state.display_project_name() {
         let on_message = Rc::clone(&on_message);
-        bar = bar.push(ghost_button(
-            row![
-                text(PROJECT_ICON).size(MENU_FONT_SIZE),
-                text(name).size(MENU_FONT_SIZE),
-            ]
-            .spacing(4)
-            .align_y(Alignment::Center),
-            theme,
-            move || on_message(Message::ShowProjectMenu),
-        ));
+        bar = bar.push(
+            aa_ui_iced::Button::new(name, Some(on_message(Message::ShowProjectMenu)))
+                .end_icon(aa_icons::IconName::ChevronDown)
+                .into_element(theme),
+        );
     }
 
     if let Some(branch) = state.display_branch() {
         let on_message = Rc::clone(&on_message);
-        bar = bar.push(ghost_button(
-            row![
-                text(BRANCH_ICON).size(MENU_FONT_SIZE),
-                text(branch).size(MENU_FONT_SIZE),
-            ]
-            .spacing(4)
-            .align_y(Alignment::Center),
-            theme,
-            move || on_message(Message::ShowBranchMenu),
-        ));
+        bar = bar.push(
+            aa_ui_iced::Button::new(branch, Some(on_message(Message::ShowBranchMenu)))
+                .start_icon_muted(aa_icons::IconName::GitBranch)
+                .into_element(theme),
+        );
     }
 
     bar.into()
@@ -517,18 +511,9 @@ pub fn user_menu_button<'a, Host: Clone + 'a>(
 /// `show_sign_in` 时显示的文字按钮）。aa-term 还没有账号系统，**置灰**
 /// 占位 —— 形状与上游一致（`Button` 默认样式 + `LabelSize::Small`）。
 pub fn sign_in_button<'a, Host: Clone + 'a>(theme: &'a AppTheme) -> Element<'a, Host> {
-    let colors = theme.colors();
-    button(text("Sign In").size(MENU_FONT_SIZE))
-        .padding([2, 6])
-        .style(move |_, _| button::Style {
-            text_color: colors.text_muted,
-            border: iced::Border {
-                radius: 4.0.into(),
-                ..iced::Border::default()
-            },
-            ..button::Style::default()
-        })
-        .into()
+    aa_ui_iced::Button::<Host>::new("Sign In", None)
+        .label_size(aa_ui_iced::LabelSize::Small)
+        .into_element(theme)
 }
 
 /// user menu 触发按钮的控件 id。
@@ -551,40 +536,8 @@ pub fn user_menu<'a, Host: Clone + 'a>(position: iced::Point) -> ContextMenu<Hos
         .entry(ContextMenuEntry::new("Extensions").disabled())
 }
 
-/// 菜单栏的字号 —— 上游菜单按钮是 `LabelSize::Small`。
-const MENU_FONT_SIZE: f32 = 12.0;
-
 /// 菜单之间、菜单与项目名之间的间距 —— 上游 `gap_0p5()`（2px）。
 const MENU_GAP: f32 = 2.0;
-
-/// 项目名的字形（上游是 `IconName::Folder`）。
-const PROJECT_ICON: &str = "\u{2302}";
-/// 分支的字形（上游是 `IconName::GitBranch`）。
-const BRANCH_ICON: &str = "\u{2387}";
-
-/// 菜单栏上的一个「隐形按钮」：平时无底、悬停才浮出 `ghost_element_hover`
-/// （上游 `ButtonStyle::Subtle`）。
-fn ghost_button<'a, Host: Clone + 'a>(
-    content: impl Into<Element<'a, Host>>,
-    theme: &'a AppTheme,
-    on_press: impl Fn() -> Host + 'a,
-) -> Element<'a, Host> {
-    let colors = theme.colors();
-    button(content)
-        .padding([2, 6])
-        .on_press_with(on_press)
-        .style(move |_, status| button::Style {
-            background: matches!(status, button::Status::Hovered | button::Status::Pressed)
-                .then(|| colors.ghost_element_hover.into()),
-            text_color: colors.text,
-            border: iced::Border {
-                radius: 4.0.into(),
-                ..iced::Border::default()
-            },
-            ..button::Style::default()
-        })
-        .into()
-}
 
 /// 超长截断（上游用 `util::truncate_and_trailoff`）。
 fn truncate(text: &str, max: usize) -> String {
@@ -606,15 +559,21 @@ mod tests {
     /// `navigate_menus_in_direction`）。
     #[test]
     fn menus_wrap_around_when_navigating() {
+        assert_eq!(MenuKind::App.neighbour(1), MenuKind::File);
         assert_eq!(MenuKind::File.neighbour(1), MenuKind::Edit);
         assert_eq!(MenuKind::Edit.neighbour(-1), MenuKind::File);
         assert_eq!(
             MenuKind::Help.neighbour(1),
-            MenuKind::File,
+            MenuKind::App,
             "最后一个往右回第一个"
         );
         assert_eq!(
             MenuKind::File.neighbour(-1),
+            MenuKind::App,
+            "File 往左到 App"
+        );
+        assert_eq!(
+            MenuKind::App.neighbour(-1),
             MenuKind::Help,
             "第一个往左到最后一个"
         );
@@ -625,8 +584,8 @@ mod tests {
             MenuKind::Go,
             "往回负步要算对"
         );
-        // 跨过端点：Window 往后两步越过 Help，回到 File。
-        assert_eq!(MenuKind::Window.neighbour(2), MenuKind::File);
+        // 跨过端点：Window 往后两步越过 Help，回到 App。
+        assert_eq!(MenuKind::Window.neighbour(2), MenuKind::App);
     }
 
     /// 一个「从某个目录出发」的标题栏状态。
@@ -753,8 +712,7 @@ mod tests {
         let name = bar.display_project_name().expect("有项目名");
         assert!(ui.find(name.as_str()).is_ok(), "项目名要画出来");
         assert!(ui.find("feature/标题栏").is_ok(), "分支要画出来");
-        assert!(ui.find(PROJECT_ICON).is_ok(), "项目名带字形");
-        assert!(ui.find(BRANCH_ICON).is_ok(), "分支带字形");
+        // 图标是 SVG（项目名带下拉箭头、分支带 GitBranch），没有可查的文本。
     }
 
     #[test]
