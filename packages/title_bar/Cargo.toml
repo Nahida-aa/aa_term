@@ -10,7 +10,10 @@ aa_theme_iced.workspace = true
 aa_ui_iced.workspace = true
 # 项目名与当前分支：从目录往上找仓库根、读 `.git/HEAD`。
 worktree.workspace = true
-iced.workspace = true
+# `svg`：应用菜单 ☰ 与 user menu 的图标渲染（aa_icons 内嵌的 SVG）。
+iced = { workspace = true, features = ["svg"] }
+# 图标：应用菜单的 ☰（`Menu`）、user menu 的下箭头（`ChevronDown`）。
+aa_icons.workspace = true
 
 [dev-dependencies]
 iced_test = "0.14.0"

@@ -14,12 +14,14 @@
 //! - 菜单里剩下的条目（New File/Open/Save/Find/…），它们要命令系统、编辑器、
 //!   终端面板这些还不存在的东西；
 //! - 菜单开着时悬停别的菜单**就换过去**（上游 `open_menus_on_hover` 默认是关的，
-//!   只有「已经有一个菜单开着」时才跟着指针换；那条设置本身要设置系统，见下）、
-//!   菜单栏可整体展开成一行（`show_menus` 默认 false —— Linux 上上游平时只画一个
-//!   ☰ 按钮，点了才展开整条菜单栏，我们是常显，与 `show_menus = true` 等价）、
+//!   只有「已经有一个菜单开着」时才跟着指针换；那条设置本身要设置系统）、
+//!   菜单栏可整体展开成一行（上游 `show_menus` 默认 false —— 收起成 ☰，点开
+//!   第一个菜单；展开成整行的设置等 settings 系统建好再做）、
 //!   菜单里的上下键选择与回车确认（要 `ContextMenu` 有选中态）；
-//! - 右侧那一串（协作者头像、连接状态、更新版本、登录、用户菜单）—— 等有账号与
-//!   协作再说，现在留空；
+//! - user menu 里登录态才有的部分（用户名、组织切换、Sign Out）—— 等有账号
+//!   系统再说；Settings 等通用条目照上游显示但置灰（还没有对应的动作系统）；
+//! - 右侧那一串（协作者头像、连接状态、更新版本、登录按钮）—— 等有账号与
+//!   协作再说；
 //! - 项目名的下拉是「最近项目」（zed `render_recent_projects_popover`），我们这里
 //!   只是复制路径 / 在文件管理器里打开。
 
@@ -28,7 +30,7 @@ use std::rc::Rc;
 
 use aa_theme_iced::Theme as AppTheme;
 use aa_ui_iced::{ContextMenu, ContextMenuEntry};
-use iced::widget::{button, mouse_area, row, text};
+use iced::widget::{button, container, row, svg, text};
 use iced::{Alignment, Element};
 
 /// 项目名的显示上限 —— 上游 `title_bar::MAX_PROJECT_NAME_LENGTH`。
@@ -250,11 +252,16 @@ pub enum Message {
     ShowMenu(MenuKind),
     /// 指针移到了某个菜单按钮上 —— 已经有一个菜单开着时，宿主据此换菜单
     /// （上游 `application_menu.rs` 里那个 `on_hover`）。
+    ///
+    /// 收起态（默认）没有菜单按钮，这条目前没有产出方；留给将来展开成整行的
+    /// 模式（上游 `show_menus = true`）。
     HoverMenu(MenuKind),
     /// 点了项目名：请宿主弹项目菜单。
     ShowProjectMenu,
     /// 点了分支名：请宿主弹分支菜单。
     ShowBranchMenu,
+    /// 点了 user menu 按钮：请宿主弹用户菜单。
+    ShowUserMenu,
 }
 
 /// 标题栏内容的状态：菜单栏 + 项目名 + 分支。
@@ -377,10 +384,15 @@ pub fn branch_menu<'a, Message: Clone + 'a>(
         .entry(ContextMenuEntry::new("Branch Comparison").disabled())
 }
 
-/// 渲染标题栏内容（左边那一串）：菜单栏 + 项目名 + 分支。
+/// 渲染标题栏内容（左边那一串）：应用菜单 ☰ + 项目名 + 分支。
+///
+/// 上游 Linux 默认把菜单栏**收起**成单个 ☰（`show_menus` 默认 false，
+/// `application_menu.rs` 的 collapsed 分支），点开的是**第一个菜单（File）**
+/// 的下拉 —— 收起态其余菜单鼠标不可达（只能方向键换到），照搬。
+/// 展开成整行的模式（`show_menus = true`）等 settings 系统建好再做。
 ///
 /// 窗口框架（拖拽、窗口按钮）由 [`aa_ui_iced::TitleBar`] 提供 —— 宿主把这里的
-/// 结果塞进它的 `left` 插槽。
+/// 结果塞进它的 `left` 插槽，user menu 按钮（[`user_menu_button`]）塞进 `right`。
 pub fn view<'a, Host: Clone + 'a>(
     state: &'a TitleBar,
     theme: &'a AppTheme,
@@ -388,22 +400,14 @@ pub fn view<'a, Host: Clone + 'a>(
 ) -> Element<'a, Host> {
     let on_message: Rc<dyn Fn(Message) -> Host + 'a> = Rc::new(on_message);
 
-    let mut bar = row![].align_y(Alignment::Center).spacing(MENU_GAP);
-
-    for kind in MenuKind::ALL {
-        let on_message = Rc::clone(&on_message);
-        let on_hover = Rc::clone(&on_message);
-        // 包一层 `mouse_area` 只为了拿 `on_enter`（`button` 不发悬停消息）：
-        // 它先把事件交给里面的按钮，按钮没吃掉的才轮到自己，所以点击照旧。
-        bar = bar.push(
-            mouse_area(ghost_button(
-                text(kind.label()).size(MENU_FONT_SIZE),
-                theme,
-                move || on_message(Message::ShowMenu(kind)),
-            ))
-            .on_enter(on_hover(Message::HoverMenu(kind))),
-        );
-    }
+    // 收起态的应用菜单：单个 ☰（上游 `render_application_menu` 的 collapsed
+    // 分支，`IconButton` + `IconName::Menu`），点开 File 菜单的下拉。
+    let on_show = Rc::clone(&on_message);
+    let mut bar = row![ghost_icon_button(
+        aa_icons::IconName::Menu,
+        theme,
+        move || on_show(Message::ShowMenu(MenuKind::File)),
+    )];
 
     if let Some(name) = state.display_project_name() {
         let on_message = Rc::clone(&on_message);
@@ -434,6 +438,45 @@ pub fn view<'a, Host: Clone + 'a>(
     }
 
     bar.into()
+}
+
+/// 右端的 user menu 按钮。
+///
+/// 上游 `render_user_menu_button`：登录且开了头像设置时触发器是头像，**未登录
+/// 是一个 ChevronDown 图标** —— 且未登录菜单照常能打开（账号相关的条目才包在
+/// 登录态里）。aa-term 还没有账号系统，固定走未登录形态。
+pub fn user_menu_button<'a, Host: Clone + 'a>(
+    theme: &'a AppTheme,
+    on_message: impl Fn(Message) -> Host + 'a,
+) -> Element<'a, Host> {
+    // iced 的 `button` 不收 id；套零内边距容器挂上，测试按 id 找/点它。
+    container(ghost_icon_button(
+        aa_icons::IconName::ChevronDown,
+        theme,
+        move || on_message(Message::ShowUserMenu),
+    ))
+    .id(user_menu_button_id())
+    .into()
+}
+
+/// user menu 触发按钮的控件 id。
+pub fn user_menu_button_id() -> iced::widget::Id {
+    iced::widget::Id::new("user-menu-trigger")
+}
+
+/// User menu 的下拉内容（未登录形态）。
+///
+/// 条目照上游 `render_user_menu_button` 菜单体去掉登录态部分（用户名、组织
+/// 切换、Sign Out）后的形状：Settings / Keymap / Themes… / Icon Themes… /
+/// Extensions 五条，之间无分隔线。aa-term 还没有对应的动作系统，照仓库惯例
+/// **置灰显示**而不是省略；上游 `ai_enabled` 才有的 Panel Layout 子菜单不搬。
+pub fn user_menu<'a, Host: Clone + 'a>(position: iced::Point) -> ContextMenu<Host> {
+    ContextMenu::new(position)
+        .entry(ContextMenuEntry::new("Settings").disabled())
+        .entry(ContextMenuEntry::new("Keymap").disabled())
+        .entry(ContextMenuEntry::new("Themes…").disabled())
+        .entry(ContextMenuEntry::new("Icon Themes…").disabled())
+        .entry(ContextMenuEntry::new("Extensions").disabled())
 }
 
 /// 菜单栏的字号 —— 上游菜单按钮是 `LabelSize::Small`。
@@ -469,6 +512,41 @@ fn ghost_button<'a, Host: Clone + 'a>(
             ..button::Style::default()
         })
         .into()
+}
+
+/// 菜单区图标的边长 —— 上游触发器是 `IconSize::Small`（`rems_from_px(14.)`）。
+const MENU_ICON_SIZE: f32 = 14.0;
+
+/// 图标版 ghost 按钮（上游 `IconButton` + `ButtonStyle::Subtle` 的对应物）：
+/// 同样的悬停底色与圆角，内容换成 aa_icons 的 SVG 图标。
+fn ghost_icon_button<'a, Host: Clone + 'a>(
+    icon: aa_icons::IconName,
+    theme: &'a AppTheme,
+    on_press: impl Fn() -> Host + 'a,
+) -> Element<'a, Host> {
+    let colors = theme.colors();
+    let handle = svg::Handle::from_memory(icon.svg_bytes().expect("菜单图标已内嵌"));
+    button(
+        svg::Svg::new(handle)
+            .width(MENU_ICON_SIZE)
+            .height(MENU_ICON_SIZE)
+            .style(move |_, _| svg::Style {
+                color: Some(colors.text),
+            }),
+    )
+    .padding([2, 6])
+    .on_press_with(on_press)
+    .style(move |_, status| button::Style {
+        background: matches!(status, button::Status::Hovered | button::Status::Pressed)
+            .then(|| colors.ghost_element_hover.into()),
+        text_color: colors.text,
+        border: iced::Border {
+            radius: 4.0.into(),
+            ..iced::Border::default()
+        },
+        ..button::Style::default()
+    })
+    .into()
 }
 
 /// 超长截断（上游用 `util::truncate_and_trailoff`）。

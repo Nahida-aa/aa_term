@@ -45,3 +45,5 @@ aa_ui_iced = { path = "/home/aa/repos/lib_ls/aa-stack/packages/ui/aa_ui_iced" }
 # iced 侧的主题：zed 语义色令牌（`surface_background` / `ghost_element_hover` …）
 # 的 iced 版本，色值与 gpui 侧 aa_theme_gpui 同源。
 aa_theme_iced = { path = "/home/aa/repos/lib_ls/aa-stack/packages/theme/aa_theme_iced" }
+# 图标枚举 + 内嵌 SVG（窗口按钮 / 应用菜单 / user menu 的图标）。
+aa_icons = { path = "/home/aa/repos/lib_ls/aa-stack/packages/ui/icons" }

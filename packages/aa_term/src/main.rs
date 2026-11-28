@@ -99,6 +99,8 @@ enum MenuSource {
     Project,
     /// 分支上的菜单。
     Branch,
+    /// 右端 user menu 按钮的菜单。
+    UserMenu,
     /// 侧边栏线程行的右键菜单。
     ThreadRow,
 }
@@ -716,6 +718,18 @@ impl App {
                     title_bar::branch_menu(self.title_bar_menu_position(), Message::TitleBarAction),
                 );
             }
+            Message::TitleBar(title_bar::Message::ShowUserMenu) => {
+                // 再点一次就收起（与菜单栏同一套开关语义）。
+                if self.menu.as_ref().map(|menu| menu.source) == Some(MenuSource::UserMenu) {
+                    tracing::debug!("再点一次，收起 user menu");
+                    self.menu = None;
+                } else {
+                    self.show_menu(
+                        MenuSource::UserMenu,
+                        title_bar::user_menu(self.title_bar_menu_position()),
+                    );
+                }
+            }
             Message::TitleBarAction(action) => {
                 // 选了条目菜单就收起来（上游 `ContextMenu` 也是点完即收）。
                 self.menu = None;
@@ -1166,6 +1180,8 @@ impl App {
                 &self.theme,
                 Message::TitleBar,
             ))
+            // user menu 在内容行右端（上游右组里最靠后的那个按钮）。
+            .right(title_bar::user_menu_button(&self.theme, Message::TitleBar))
             .window_controls(true)
             // 跟随系统的按钮布局（KDE kwinrc / GNOME gsettings，启动时读一次）：
             // 用户的 KWin 是 ButtonsOnLeft=XAI —— 三键在左，不跟随就会画错边。
@@ -2734,7 +2750,8 @@ mod tests {
         assert!(!window_settings().decorations, "自绘标题栏必须关掉窗口装饰");
     }
 
-    /// 大头：菜单栏 8 项、项目名、分支都画得出来。
+    /// 大头：菜单栏收起成 ☰（上游 Linux 默认 `show_menus = false`），项目名、
+    /// 分支、user menu 按钮都画得出来。
     #[test]
     fn the_title_bar_shows_the_menus_the_project_and_the_branch() {
         let mut app = test_app();
@@ -2742,6 +2759,7 @@ mod tests {
 
         let name = app.title_bar.display_project_name().expect("有项目名");
         let mut ui = iced_test::simulator(app.view());
+        // 收起态：8 个菜单名不再是常显按钮（☰ 点开的是第一个菜单 File）。
         for label in [
             "File",
             "Edit",
@@ -2752,10 +2770,14 @@ mod tests {
             "Window",
             "Help",
         ] {
-            assert!(ui.find(label).is_ok(), "菜单栏应有 {label}");
+            assert!(ui.find(label).is_err(), "菜单名 {label} 不该常显");
         }
         assert!(ui.find(name.as_str()).is_ok(), "应画出项目名");
         assert!(ui.find("feature/标题栏").is_ok(), "应画出分支");
+        assert!(
+            ui.find(title_bar::user_menu_button_id()).is_ok(),
+            "user menu 按钮（按控件 id 找）要画出来"
+        );
     }
 
     /// 窗口按钮是自绘的（CSD 才有）：最小化/最大化/关闭三枚
@@ -2773,31 +2795,72 @@ mod tests {
         }
     }
 
-    /// 点菜单栏里的 `View` 弹出它的菜单（内容与上游一致：Toggle Sidebar）。
+    /// 点 ☰（收起态应用菜单）弹出第一个菜单（File）—— 上游 collapsed 分支
+    /// 打开的就是 `entries[0]`。
     #[test]
-    fn clicking_a_menu_button_opens_its_menu() {
+    fn clicking_the_app_menu_opens_the_first_menu() {
         let mut app = test_app();
-        click(&mut app, "View");
+        let _ = app.update(Message::TitleBar(title_bar::Message::ShowMenu(
+            title_bar::MenuKind::File,
+        )));
 
-        // `item_count` 数的是可点的条目（分隔线不算）：Toggle Sidebar + 3 个禁用项。
+        let menu = app.menu.as_ref().expect("应弹出 File 菜单");
         assert_eq!(
-            app.menu
-                .as_ref()
-                .expect("应弹出 View 菜单")
-                .context_menu
-                .item_count(),
-            4
+            menu.source,
+            MenuSource::MenuBar(title_bar::MenuKind::File),
+            "☰ 开的是第一个菜单"
+        );
+        assert!(
+            menu.context_menu.item_count() > 0,
+            "File 菜单有条目（New Thread 可点 + 置灰占位）"
         );
 
         let mut ui = iced_test::simulator(app.view());
-        assert!(ui.find("Toggle Sidebar").is_ok(), "菜单条目要画出来");
+        assert!(ui.find("New Thread").is_ok(), "File 菜单条目要画出来");
+    }
+
+    /// user menu 未登录也能打开（上游 `render_user_menu_button` 只看
+    /// `show_user_menu` 设置，与登录态无关），条目照上游未登录形状。
+    #[test]
+    fn the_user_menu_opens_without_signing_in() {
+        let mut app = test_app();
+        let _ = app.update(Message::TitleBar(title_bar::Message::ShowUserMenu));
+
+        let menu = app.menu.as_ref().expect("未登录也应弹 user menu");
+        assert_eq!(menu.source, MenuSource::UserMenu);
+
+        let mut ui = iced_test::simulator(app.view());
+        for label in [
+            "Settings",
+            "Keymap",
+            "Themes…",
+            "Icon Themes…",
+            "Extensions",
+        ] {
+            assert!(ui.find(label).is_ok(), "user menu 应有 {label}");
+        }
+        assert!(ui.find("Sign Out").is_err(), "未登录没有 Sign Out");
+    }
+
+    /// 再点一次 user menu 按钮收起（与菜单栏同一套开关语义）。
+    #[test]
+    fn clicking_the_user_menu_again_closes_it() {
+        let mut app = test_app();
+        let _ = app.update(Message::TitleBar(title_bar::Message::ShowUserMenu));
+        assert!(app.menu.is_some());
+        let _ = app.update(Message::TitleBar(title_bar::Message::ShowUserMenu));
+        assert!(app.menu.is_none(), "第二次点击应收起");
     }
 
     /// 菜单条目走的是同一批动作：`Toggle Sidebar` 真的收起/展开侧边栏。
     #[test]
     fn the_toggle_sidebar_entry_toggles_the_sidebar() {
         let mut app = test_app();
-        click(&mut app, "View");
+        // 收起态没有常显的菜单按钮，View 菜单经消息打开（☰ 开 File 后方向键
+        // 也能换过来）。
+        let _ = app.update(Message::TitleBar(title_bar::Message::ShowMenu(
+            title_bar::MenuKind::View,
+        )));
 
         let _ = app.update(Message::TitleBarAction(
             title_bar::MenuAction::ToggleSidebar,
@@ -2811,7 +2874,10 @@ mod tests {
     fn escape_closes_the_title_bar_menu_first() {
         let mut app = test_app();
         let _ = app.update(Message::OpenSearch);
-        click(&mut app, "File");
+        // 收起态没有 "File" 按钮：☰ 开的就是 File 菜单，直接派发。
+        let _ = app.update(Message::TitleBar(title_bar::Message::ShowMenu(
+            title_bar::MenuKind::File,
+        )));
         assert!(app.menu.is_some());
 
         let _ = app.update(pressed(Key::Named(Named::Escape), Modifiers::default()));
@@ -2988,7 +3054,9 @@ mod tests {
     fn the_menu_opens_right_under_the_title_bar() {
         let mut app = test_app();
         let _ = app.update(Message::CursorMoved(iced::Point::new(300., 12.)));
-        click(&mut app, "View");
+        let _ = app.update(Message::TitleBar(title_bar::Message::ShowMenu(
+            title_bar::MenuKind::View,
+        )));
 
         assert_eq!(
             app.menu
@@ -2998,38 +3066,6 @@ mod tests {
                 .position(),
             iced::Point::new(300., title_bar_height()),
             "菜单应贴在标题栏下沿、横坐标跟着指针"
-        );
-    }
-
-    /// 菜单栏的菜单开着时，指针移到别的菜单上就换过去（上游那个 `on_hover`）。
-    ///
-    /// 这条走的是**渲染**：`mouse_area` 的 `on_enter` 真的发出 `HoverMenu`。
-    #[test]
-    fn hovering_another_menu_button_reports_it() {
-        let mut app = test_app();
-        let _ = app.update(Message::TitleBar(title_bar::Message::ShowMenu(
-            title_bar::MenuKind::File,
-        )));
-
-        let messages: Vec<Message> = {
-            let mut ui = iced_test::simulator(app.view());
-            let bounds = ui
-                .find("View")
-                .expect("应找到 View 按钮")
-                .visible_bounds()
-                .expect("View 按钮应可见");
-            ui.point_at(bounds.center());
-            ui.simulate([iced::Event::Mouse(iced::mouse::Event::CursorMoved {
-                position: bounds.center(),
-            })]);
-            ui.into_messages().collect()
-        };
-        assert!(
-            messages.iter().any(|message| matches!(
-                message,
-                Message::TitleBar(title_bar::Message::HoverMenu(title_bar::MenuKind::View))
-            )),
-            "悬停 View 应报 HoverMenu(View)：{messages:?}"
         );
     }
 
@@ -3044,20 +3080,22 @@ mod tests {
         assert!(app.menu.is_none(), "没人开菜单时悬停不该弹出来");
     }
 
-    /// 悬停换菜单只认**菜单栏**的菜单：项目/分支的浮层开着时不动（上游 `all_handles`
-    /// 里只有那 8 个菜单）。
+    /// 悬停换菜单只认**菜单栏**的菜单：其他浮层（项目/分支/user menu/右键菜单）
+    /// 开着时不动（上游 `all_handles` 里只有那 8 个菜单）。
     #[test]
     fn hovering_does_not_switch_away_from_the_project_menu() {
         let at = iced::Point::new(10., 10.);
         for source in [
             MenuSource::Project,
             MenuSource::Branch,
+            MenuSource::UserMenu,
             MenuSource::ThreadRow,
         ] {
             let mut app = test_app();
             let context_menu = match source {
                 MenuSource::Project => title_bar::project_menu(at, Message::TitleBarAction),
                 MenuSource::Branch => title_bar::branch_menu(at, Message::TitleBarAction),
+                MenuSource::UserMenu => title_bar::user_menu(at),
                 MenuSource::ThreadRow => {
                     thread_context_menu(at, &agent_ui::ThreadId::new("标题-旧"))
                 }
@@ -3217,6 +3255,11 @@ mod tests {
     fn the_title_bar_spans_the_whole_window() {
         let app = sidebar_app();
         let mut ui = iced_test::simulator(app.view());
-        assert!(ui.find("Selection").is_ok(), "侧边栏开着时菜单栏也在");
+        // 收起态没有菜单名文本；标题栏还画着项目占位级别的按钮（user menu
+        // 触发器），侧边栏开着时它仍在 —— 说明标题栏没被侧边栏挤没。
+        assert!(
+            ui.find(title_bar::user_menu_button_id()).is_ok(),
+            "侧边栏开着时标题栏也在"
+        );
     }
 }
