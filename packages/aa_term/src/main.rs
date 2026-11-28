@@ -66,7 +66,7 @@ const TITLE_BAR_TEXT_SIZE: f32 = 16.0;
 /// 照 Zed 的做法把 `assets/keymaps/*.json` 编进二进制（zed 的
 /// `assets/keymaps/default-linux.json` 也是这样进的产物），运行时不需要在旁边
 /// 放一个 assets 目录。各平台的差异将来靠多份文件 + `cfg!` 选，先只有 Linux 这份。
-const KEYMAP: &str = include_str!("../assets/keymaps/default-linux.json");
+const KEYMAP: &str = include_str!("../../../assets/keymaps/default-linux.json");
 
 /// 会话。
 ///
@@ -327,10 +327,11 @@ fn ui_font() -> iced::Font {
 fn load_ui_family() -> Vec<Vec<u8>> {
     // include_bytes! 只收字面量路径，四个变体逐个列出（缺一个编译期即报错）。
     vec![
-        include_bytes!("../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf").to_vec(),
-        include_bytes!("../assets/fonts/ibm-plex-sans/IBMPlexSans-SemiBold.ttf").to_vec(),
-        include_bytes!("../assets/fonts/ibm-plex-sans/IBMPlexSans-Italic.ttf").to_vec(),
-        include_bytes!("../assets/fonts/ibm-plex-sans/IBMPlexSans-SemiBoldItalic.ttf").to_vec(),
+        include_bytes!("../../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf").to_vec(),
+        include_bytes!("../../../assets/fonts/ibm-plex-sans/IBMPlexSans-SemiBold.ttf").to_vec(),
+        include_bytes!("../../../assets/fonts/ibm-plex-sans/IBMPlexSans-Italic.ttf").to_vec(),
+        include_bytes!("../../../assets/fonts/ibm-plex-sans/IBMPlexSans-SemiBoldItalic.ttf")
+            .to_vec(),
     ]
 }
 
