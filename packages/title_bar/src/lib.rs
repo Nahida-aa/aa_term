@@ -450,16 +450,15 @@ pub fn view<'a, Host: Clone + 'a>(
         }
     } else {
         // 收起态：单个 ☰（上游 `render_application_menu` 的 collapsed 分支，
-        // `IconButton` + `IconName::Menu`）。图标用 Medium(16px) 而非上游的
-        // Small(14px)：resvg 在 14px 下三条线落在半像素上，中间那条被抗锯齿
-        // 摊薄发暗；16px 三线全落整数像素，颜色均匀。
+        // `IconButton` + `IconName::Menu` + `IconSize::Small`——14px，与上游同
+        // 款尺寸；三条线的像素对齐修正由 `Icon` 的 `icon_handle` 处理）。
         let on_show = Rc::clone(&on_message);
         bar = bar.push(
             aa_ui_iced::IconButton::new(
                 aa_icons::IconName::Menu,
                 Some(on_show(Message::ShowMenu(MenuKind::App))),
             )
-            .icon_size(aa_ui_iced::IconSize::Medium)
+            .icon_size(aa_ui_iced::IconSize::Small)
             .into_element(theme),
         );
     }
