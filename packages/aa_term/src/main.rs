@@ -722,6 +722,11 @@ impl App {
                     title_bar::branch_menu(self.title_bar_menu_position(), Message::TitleBarAction),
                 );
             }
+            Message::TitleBar(title_bar::Message::SignIn) => {
+                // 占位：还没有账号系统（上游 opens 登录流程）。留着真实消息
+                // 是为了让按钮有可交互的悬停/点击态，与上游外观一致。
+                tracing::debug!("Sign In：账号系统还没接，占位");
+            }
             Message::TitleBar(title_bar::Message::ShowUserMenu) => {
                 // 再点一次就收起（与菜单栏同一套开关语义）。
                 if self.menu.as_ref().map(|menu| menu.source) == Some(MenuSource::UserMenu) {
@@ -1210,7 +1215,7 @@ impl App {
                 Message::TitleBar,
             ))
             // 右组（上游顺序：… → Sign In → user menu）。
-            .right(title_bar::sign_in_button(&self.theme))
+            .right(title_bar::sign_in_button(&self.theme, Message::TitleBar))
             .right(title_bar::user_menu_button(&self.theme, Message::TitleBar))
             .window_controls(true)
             // 跟随系统的按钮布局（KDE kwinrc / GNOME gsettings，启动时读一次）：

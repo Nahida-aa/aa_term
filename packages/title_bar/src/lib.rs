@@ -287,6 +287,9 @@ pub enum Message {
     ShowBranchMenu,
     /// 点了 user menu 按钮：请宿主弹用户菜单。
     ShowUserMenu,
+    /// 点了 Sign In 按钮 —— aa-term 还没有账号系统，宿主只记日志占位；
+    /// 按钮本体照上游未登录形态（可悬停、可点击）。
+    SignIn,
 }
 
 /// 标题栏内容的状态：菜单栏 + 项目名 + 分支。
@@ -509,8 +512,11 @@ pub fn user_menu_button<'a, Host: Clone + 'a>(
 /// 右端的 Sign In 按钮（上游 `render_sign_in_button`：未登录且开了
 /// `show_sign_in` 时显示的文字按钮）。aa-term 还没有账号系统，**置灰**
 /// 占位 —— 形状与上游一致（`Button` 默认样式 + `LabelSize::Small`）。
-pub fn sign_in_button<'a, Host: Clone + 'a>(theme: &'a AppTheme) -> Element<'a, Host> {
-    aa_ui_iced::Button::<Host>::new("Sign In", None)
+pub fn sign_in_button<'a, Host: Clone + 'a>(
+    theme: &'a AppTheme,
+    on_message: impl Fn(Message) -> Host + 'a,
+) -> Element<'a, Host> {
+    aa_ui_iced::Button::new("Sign In", Some(on_message(Message::SignIn)))
         .label_size(aa_ui_iced::LabelSize::Small)
         .into_element(theme)
 }
