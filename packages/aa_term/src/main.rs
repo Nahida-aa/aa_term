@@ -757,6 +757,9 @@ impl App {
                     title_bar::branch_menu(self.title_bar_menu_position(), Message::TitleBarAction),
                 );
             }
+            Message::TitleBar(title_bar::Message::ToggleSidebar) => {
+                return self.title_bar_action(title_bar::MenuAction::ToggleSidebar);
+            }
             Message::TitleBar(title_bar::Message::SignIn) => {
                 // 占位：还没有账号系统（上游 opens 登录流程）。留着真实消息
                 // 是为了让按钮有可交互的悬停/点击态，与上游外观一致。
@@ -1257,6 +1260,7 @@ impl App {
                 &self.title_bar,
                 &self.theme,
                 menus_expanded,
+                self.multi_workspace.sidebar_open(),
                 Message::TitleBar,
             ))
             // 右组（上游顺序：… → Sign In → user menu）。
@@ -2453,6 +2457,19 @@ mod tests {
 
         let _ = app.update(pressed(Key::Character("j".into()), ctrl_alt()));
         assert!(!app.multi_workspace.sidebar_open(), "再按一次应收起");
+    }
+
+    /// 标题栏的侧边栏切换按钮与 View 菜单的 Toggle Sidebar 走同一个动作。
+    #[test]
+    fn clicking_the_title_bar_sidebar_toggle_flips_the_sidebar() {
+        let mut app = test_app();
+        assert!(!app.multi_workspace.sidebar_open(), "默认收起");
+
+        let _ = app.update(Message::TitleBar(title_bar::Message::ToggleSidebar));
+        assert!(app.multi_workspace.sidebar_open(), "标题栏按钮应打开侧边栏");
+
+        let _ = app.update(Message::TitleBar(title_bar::Message::ToggleSidebar));
+        assert!(!app.multi_workspace.sidebar_open(), "再点一次应收起");
     }
 
     #[test]

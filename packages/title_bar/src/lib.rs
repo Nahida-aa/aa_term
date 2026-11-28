@@ -290,6 +290,9 @@ pub enum Message {
     /// 点了 Sign In 按钮 —— aa-term 还没有账号系统，宿主只记日志占位；
     /// 按钮本体照上游未登录形态（可悬停、可点击）。
     SignIn,
+    /// 点了侧边栏切换按钮 —— 与 View 菜单的 `Toggle Sidebar` 是同一个动作
+    /// （宿主映射到 `MenuAction::ToggleSidebar`）。
+    ToggleSidebar,
 }
 
 /// 标题栏内容的状态：菜单栏 + 项目名 + 分支。
@@ -412,7 +415,16 @@ pub fn branch_menu<'a, Message: Clone + 'a>(
         .entry(ContextMenuEntry::new("Branch Comparison").disabled())
 }
 
-/// 渲染标题栏内容（左边那一串）：应用菜单 + 项目名 + 分支。
+/// 侧边栏切换按钮的图标：展开 = 面板内含线程列表的变体，收起 = 空面板。
+fn sidebar_toggle_icon(sidebar_open: bool) -> aa_icons::IconName {
+    if sidebar_open {
+        aa_icons::IconName::ThreadsSidebarLeftOpen
+    } else {
+        aa_icons::IconName::ThreadsSidebarLeftClosed
+    }
+}
+
+/// 渲染标题栏内容（左边那一串）：应用菜单 + 侧边栏切换 + 项目名 + 分支。
 ///
 /// 上游 Linux 默认把菜单栏**收起**成单个 ☰（`show_menus` 默认 false，
 /// `application_menu.rs` 的 collapsed 分支），点开的是**第一个菜单（File）**
@@ -420,12 +432,19 @@ pub fn branch_menu<'a, Message: Clone + 'a>(
 /// 整条菜单栏就**展开**成 8 个菜单按钮 —— 点 ☰ 的视觉效果是「菜单栏展开了」，
 /// 收起菜单后回到单个 ☰。`menus_expanded` 由宿主按「菜单栏菜单是否开着」递入。
 ///
+/// ☰ 右边是**侧边栏切换按钮**：图标随状态切换（打开 =
+/// `ThreadsSidebarLeftOpen`，收起 = `ThreadsSidebarLeftClosed`），点击发
+/// `MenuAction::ToggleSidebar` —— 与上游侧边栏顶部关闭按钮（sidebar.rs 的
+/// `sidebar-close-toggle`）和状态栏打开按钮（status_bar.rs 的
+/// `toggle-workspace-sidebar`）同一对图标、同一个动作。
+///
 /// 窗口框架（拖拽、窗口按钮）由 [`aa_ui_iced::TitleBar`] 提供 —— 宿主把这里的
 /// 结果塞进它的 `left` 插槽，user menu 按钮（[`user_menu_button`]）塞进 `right`。
 pub fn view<'a, Host: Clone + 'a>(
     state: &'a TitleBar,
     theme: &'a AppTheme,
     menus_expanded: bool,
+    sidebar_open: bool,
     on_message: impl Fn(Message) -> Host + 'a,
 ) -> Element<'a, Host> {
     let on_message: Rc<dyn Fn(Message) -> Host + 'a> = Rc::new(on_message);
@@ -465,6 +484,21 @@ pub fn view<'a, Host: Clone + 'a>(
             .into_element(theme),
         );
     }
+
+    // 侧边栏切换：图标随状态切换（打开=面板内含线程列表的变体），点击
+    // 走 View 菜单同一个 `ToggleSidebar` 动作。
+    let on_toggle = Rc::clone(&on_message);
+    bar = bar.push(
+        container(
+            aa_ui_iced::IconButton::<Host>::new(
+                sidebar_toggle_icon(sidebar_open),
+                Some(on_toggle(Message::ToggleSidebar)),
+            )
+            .icon_size(aa_ui_iced::IconSize::Small)
+            .into_element(theme),
+        )
+        .id(sidebar_toggle_button_id()),
+    );
 
     if let Some(name) = state.display_project_name() {
         let on_message = Rc::clone(&on_message);
@@ -524,6 +558,11 @@ pub fn sign_in_button<'a, Host: Clone + 'a>(
 /// user menu 触发按钮的控件 id。
 pub fn user_menu_button_id() -> iced::widget::Id {
     iced::widget::Id::new("user-menu-trigger")
+}
+
+/// 侧边栏切换按钮的控件 id。
+pub fn sidebar_toggle_button_id() -> iced::widget::Id {
+    iced::widget::Id::new("sidebar-toggle-trigger")
 }
 
 /// User menu 的下拉内容（未登录形态）。
@@ -618,7 +657,7 @@ mod tests {
     #[test]
     fn the_menu_bar_shows_zed_menus_in_order() {
         let bar = title_bar();
-        let mut ui = iced_test::simulator(view(&bar, &THEME, true, |message| message));
+        let mut ui = iced_test::simulator(view(&bar, &THEME, true, false, |message| message));
         for kind in MenuKind::ALL {
             assert!(
                 ui.find(kind.label()).is_ok(),
@@ -632,7 +671,7 @@ mod tests {
     #[test]
     fn clicking_a_menu_reports_which_one() {
         let bar = title_bar();
-        let mut ui = iced_test::simulator(view(&bar, &THEME, true, |message| message));
+        let mut ui = iced_test::simulator(view(&bar, &THEME, true, false, |message| message));
         assert!(ui.click("View").is_ok(), "点得到 View");
         let messages: Vec<Message> = ui.into_messages().collect();
         assert_eq!(messages, vec![Message::ShowMenu(MenuKind::View)]);
@@ -643,7 +682,7 @@ mod tests {
     #[test]
     fn the_menu_bar_collapses_into_a_hamburger_by_default() {
         let bar = title_bar();
-        let mut ui = iced_test::simulator(view(&bar, &THEME, false, |message| message));
+        let mut ui = iced_test::simulator(view(&bar, &THEME, false, false, |message| message));
         for kind in MenuKind::ALL {
             assert!(
                 ui.find(kind.label()).is_err(),
@@ -660,6 +699,34 @@ mod tests {
         assert!(ui.click("Toggle Sidebar").is_ok());
         let messages: Vec<MenuAction> = ui.into_messages().collect();
         assert_eq!(messages, vec![MenuAction::ToggleSidebar]);
+    }
+
+    /// 标题栏上的侧边栏切换按钮：图标随展开状态切换，点击发 `ToggleSidebar`。
+    #[test]
+    fn the_sidebar_toggle_button_switches_icon_and_reports_toggle_sidebar() {
+        assert_eq!(
+            sidebar_toggle_icon(true),
+            aa_icons::IconName::ThreadsSidebarLeftOpen,
+            "展开态用带线程列表的面板图标"
+        );
+        assert_eq!(
+            sidebar_toggle_icon(false),
+            aa_icons::IconName::ThreadsSidebarLeftClosed,
+            "收起态用空面板图标"
+        );
+
+        let bar = title_bar();
+        let mut ui = iced_test::simulator(view(&bar, &THEME, false, false, |message| message));
+        assert!(
+            ui.find(sidebar_toggle_button_id()).is_ok(),
+            "收起态也应画出侧边栏切换按钮"
+        );
+        assert!(
+            ui.click(sidebar_toggle_button_id()).is_ok(),
+            "点得到切换按钮"
+        );
+        let messages: Vec<Message> = ui.into_messages().collect();
+        assert_eq!(messages, vec![Message::ToggleSidebar]);
     }
 
     /// 置灰的条目照上游显示，但点不动。
@@ -710,7 +777,7 @@ mod tests {
     #[test]
     fn the_project_name_and_branch_are_shown() {
         let bar = title_bar();
-        let mut ui = iced_test::simulator(view(&bar, &THEME, false, |message| message));
+        let mut ui = iced_test::simulator(view(&bar, &THEME, false, false, |message| message));
 
         // 夹具的目录名带进程号/线程号，超过上限会被截断 —— 查的就是画出来的那个
         // 名字（顺带钉住截断行为）。
@@ -724,13 +791,13 @@ mod tests {
     fn clicking_the_project_name_and_branch_reports_the_right_menu() {
         let bar = title_bar();
 
-        let mut ui = iced_test::simulator(view(&bar, &THEME, false, |message| message));
+        let mut ui = iced_test::simulator(view(&bar, &THEME, false, false, |message| message));
         let name = bar.display_project_name().expect("有项目名");
         assert!(ui.click(name.as_str()).is_ok());
         let messages: Vec<Message> = ui.into_messages().collect();
         assert_eq!(messages, vec![Message::ShowProjectMenu]);
 
-        let mut ui = iced_test::simulator(view(&bar, &THEME, false, |message| message));
+        let mut ui = iced_test::simulator(view(&bar, &THEME, false, false, |message| message));
         assert!(ui.click("feature/标题栏").is_ok());
         let messages: Vec<Message> = ui.into_messages().collect();
         assert_eq!(messages, vec![Message::ShowBranchMenu]);
