@@ -5,9 +5,10 @@
 //! 窗口框架（拖拽区、最小化/最大化/关闭）在 [`aa_ui_iced::TitleBar`]；本 crate 只
 //! 产出「内容」，由 app 塞进框架的插槽里 —— 与上游两个 crate 的分工一致。
 //!
-//! **菜单名与条目照 zed**（`zed/src/zed/app_menus.rs` 的 8 个菜单 + 各菜单里我们
-//! 能对上的条目）。还没有对应功能的条目**照上游显示但置灰**（`None` 动作），缺口
-//! 留在界面上看得见，而不是悄悄省略。
+//! **菜单名与条目照 zed**（`zed/src/zed/app_menus.rs` 的 9 个菜单 + 各菜单里我们
+//! 能对上的条目）—— 第一个就是 app name 菜单（上游叫 "Zed"，我们叫 "AaTerm"，
+//! 收起态 ☰ 点开的就是它），**不是 Mac 专属**。还没有对应功能的条目**照上游
+//! 显示但置灰**（`None` 动作），缺口留在界面上看得见，而不是悄悄省略。
 //!
 //! **未搬**：
 //!
@@ -44,6 +45,9 @@ const MAX_BRANCH_NAME_LENGTH: usize = 40;
 /// Window / Help。Mac 上还会多出 `Zed` 与 `Editor Layout`，Linux 没有。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MenuKind {
+    /// 应用名菜单（上游 Linux 也有：`app_menus.rs` 的 "Zed" 菜单，entries[0]，
+    /// 收起态 ☰ 点开的就是它）。
+    App,
     /// 文件
     File,
     /// 编辑
@@ -64,7 +68,8 @@ pub enum MenuKind {
 
 impl MenuKind {
     /// 菜单栏上的全部菜单，按显示顺序。
-    pub const ALL: [MenuKind; 8] = [
+    pub const ALL: [MenuKind; 9] = [
+        MenuKind::App,
         MenuKind::File,
         MenuKind::Edit,
         MenuKind::Selection,
@@ -78,6 +83,7 @@ impl MenuKind {
     /// 菜单上显示的名字。
     pub fn label(self) -> &'static str {
         match self {
+            MenuKind::App => "AaTerm",
             MenuKind::File => "File",
             MenuKind::Edit => "Edit",
             MenuKind::Selection => "Selection",
@@ -105,6 +111,7 @@ impl MenuKind {
     /// 菜单里的条目：`action` 为 `None` 就是置灰占位（上游有、我们还没有）。
     fn entries(self) -> &'static [MenuEntry] {
         match self {
+            MenuKind::App => APP_MENU,
             MenuKind::File => FILE_MENU,
             MenuKind::Edit => EDIT_MENU,
             MenuKind::Selection => SELECTION_MENU,
@@ -121,6 +128,24 @@ impl MenuKind {
 ///
 /// 写成 `const` 而不是在 `entries()` 里就地造：就地 `&[..]` 借的是临时数组，
 /// 活不到 `'static`，而菜单表本来就该是编译期的常量。
+/// 应用名菜单 —— 对应上游 `app_menus.rs` 的 "Zed" 菜单（Linux 也有，不是 Mac
+/// 专属），条目按上游形状裁剪：About/Check for Updates/Settings 子菜单
+/// （aa-term 的 `ContextMenu` 还没有子菜单，摊平成四条）/Extensions/Quit。
+/// 还没有对应动作的置灰；Quit 走 `CloseWindow`（单窗口应用里就是退出）。
+const APP_MENU: &[MenuEntry] = &[
+    MenuEntry::disabled("About AaTerm"),
+    MenuEntry::disabled("Check for Updates"),
+    MenuEntry::separator(),
+    MenuEntry::disabled("Open Settings"),
+    MenuEntry::disabled("Open Keymap"),
+    MenuEntry::disabled("Select Theme…"),
+    MenuEntry::disabled("Select Icon Theme…"),
+    MenuEntry::separator(),
+    MenuEntry::disabled("Extensions"),
+    MenuEntry::separator(),
+    MenuEntry::new("Quit AaTerm", Some(MenuAction::CloseWindow)),
+];
+
 const FILE_MENU: &[MenuEntry] = &[
     MenuEntry::new("New Thread", Some(MenuAction::NewThread)),
     MenuEntry::separator(),
@@ -428,7 +453,7 @@ pub fn view<'a, Host: Clone + 'a>(
         bar = bar.push(
             aa_ui_iced::IconButton::new(
                 aa_icons::IconName::Menu,
-                Some(on_show(Message::ShowMenu(MenuKind::File))),
+                Some(on_show(Message::ShowMenu(MenuKind::App))),
             )
             .icon_size(aa_ui_iced::IconSize::Small)
             .into_element(theme),

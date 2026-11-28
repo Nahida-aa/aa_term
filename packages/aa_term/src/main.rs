@@ -179,6 +179,9 @@ struct App {
     title_bar: title_bar::TitleBar,
     /// 窗口有没有焦点 —— 标题栏失焦要变暗（上游在 linux/freebsd 上这么分）。
     focused: bool,
+    /// 标题栏上一次按下的（时间, 位置）—— iced 的鼠标事件不带 click count，
+    /// 双击只能自己跟踪（间隔/位移阈值见 `DOUBLE_CLICK_*`）。
+    last_title_bar_press: Option<(std::time::Instant, iced::Point)>,
     /// 键位表：按键 → 动作。
     ///
     /// 数据来自 [`KEYMAP`]，解析与查询在 `aa_terminal_core::mappings::keymap`。
@@ -406,6 +409,7 @@ impl App {
                 menu: None,
                 title_bar: title_bar_at_cwd(),
                 focused: true,
+                last_title_bar_press: None,
                 keymap: default_keymap(),
             },
             Task::none(),
@@ -736,8 +740,26 @@ impl App {
                 return self.title_bar_action(action);
             }
             Message::DragWindow => {
-                // 与上游 `window_control_area(Drag)` 同一个动作：`_NET_WM_MOVERESIZE`
-                // 交给窗口管理器，按下之后不用我们跟。
+                // 双击 = 切换最大化/还原（上游 Linux CSD 的
+                // `on_click(click_count == 2) → zoom_window`）。iced 的鼠标事件
+                // 不带 click count，间隔与位移自己跟踪。
+                let now = std::time::Instant::now();
+                let cursor = self.last_cursor.unwrap_or_default();
+                if self
+                    .last_title_bar_press
+                    .is_some_and(|(time, position)| is_double_click(time, position, now, cursor))
+                {
+                    tracing::debug!("双击标题栏，切换最大化/还原");
+                    self.last_title_bar_press = None;
+                    return window_task(|id| {
+                        iced::window::is_maximized(id)
+                            .then(move |maximized| iced::window::maximize(id, !maximized))
+                    });
+                }
+                self.last_title_bar_press = Some((now, cursor));
+
+                // 单击：与上游 `window_control_area(Drag)` 同一个动作，交给窗口
+                // 管理器，按下之后不用我们跟。
                 tracing::debug!("拖动窗口");
                 return window_task(iced::window::drag);
             }
@@ -1630,6 +1652,23 @@ fn wheel_lines(delta: iced::mouse::ScrollDelta, line_height: f32) -> f32 {
     }
 }
 
+/// 两次标题栏按下是否构成双击：间隔 [`DOUBLE_CLICK_INTERVAL`] 内、
+/// 位移不超过 [`DOUBLE_CLICK_SLOP`]（iced 不带 click count，自跟踪的规则）。
+fn is_double_click(
+    last_time: std::time::Instant,
+    last_position: iced::Point,
+    now: std::time::Instant,
+    position: iced::Point,
+) -> bool {
+    now.duration_since(last_time) <= DOUBLE_CLICK_INTERVAL
+        && last_position.distance(position) <= DOUBLE_CLICK_SLOP
+}
+
+/// 双击的时间阈值（常见桌面默认 500ms）。
+const DOUBLE_CLICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
+/// 双击的位移阈值（像素）。
+const DOUBLE_CLICK_SLOP: f32 = 4.0;
+
 /// 窗口事件 → 消息。
 fn on_window_event(
     event: iced::Event,
@@ -1781,6 +1820,7 @@ mod tests {
             // 空标题栏：不读 cwd，测试才可复现（要用项目名的测试自己造）。
             title_bar: title_bar::TitleBar::new(),
             focused: true,
+            last_title_bar_press: None,
             keymap: default_keymap(),
         }
     }
@@ -2803,28 +2843,55 @@ mod tests {
         }
     }
 
-    /// 点 ☰（收起态应用菜单）弹出第一个菜单（File）—— 上游 collapsed 分支
-    /// 打开的就是 `entries[0]`。
+    /// 点 ☰（收起态应用菜单）弹出第一个菜单 —— 上游 `entries[0]` 是 app name
+    /// 菜单（"Zed"），我们的叫 AaTerm。
     #[test]
-    fn clicking_the_app_menu_opens_the_first_menu() {
+    fn clicking_the_app_menu_opens_the_app_name_menu() {
         let mut app = test_app();
         let _ = app.update(Message::TitleBar(title_bar::Message::ShowMenu(
-            title_bar::MenuKind::File,
+            title_bar::MenuKind::App,
         )));
 
-        let menu = app.menu.as_ref().expect("应弹出 File 菜单");
+        let menu = app.menu.as_ref().expect("应弹出 AaTerm 菜单");
         assert_eq!(
             menu.source,
-            MenuSource::MenuBar(title_bar::MenuKind::File),
-            "☰ 开的是第一个菜单"
+            MenuSource::MenuBar(title_bar::MenuKind::App),
+            "☰ 开的是 app name 菜单"
         );
         assert!(
             menu.context_menu.item_count() > 0,
-            "File 菜单有条目（New Thread 可点 + 置灰占位）"
+            "AaTerm 菜单有条目（Quit AaTerm 可点 + 置灰占位）"
         );
 
         let mut ui = iced_test::simulator(app.view());
-        assert!(ui.find("New Thread").is_ok(), "File 菜单条目要画出来");
+        assert!(ui.find("Quit AaTerm").is_ok(), "Quit AaTerm 要画出来");
+        assert!(ui.find("About AaTerm").is_ok(), "置灰条目照上游显示");
+    }
+
+    /// 双击判定：间隔/位移阈值内算双击，超时不算（iced 不带 click count）。
+    #[test]
+    fn double_click_detection_respects_interval_and_distance() {
+        use std::time::{Duration, Instant};
+
+        let at = |ms: u64| Instant::now() + Duration::from_millis(ms);
+        let p1 = iced::Point::new(100., 20.);
+        // 同位置、间隔 100ms → 双击。
+        assert!(is_double_click(at(0), p1, at(100), p1));
+        // 间隔超 500ms → 不算。
+        assert!(!is_double_click(at(0), p1, at(600), p1));
+        // 位移超 4px → 不算。
+        assert!(!is_double_click(
+            at(0),
+            p1,
+            at(100),
+            iced::Point::new(110., 20.)
+        ));
+        // Instant 只能比过去…… 用真实时钟再钉一条：连按三次，第三次不构成
+        // 与第一次的双击（阈值是相邻两次之间）。
+        let t1 = Instant::now();
+        let p2 = iced::Point::new(0., 0.);
+        std::thread::sleep(Duration::from_millis(10));
+        assert!(is_double_click(t1, p2, Instant::now(), p2));
     }
 
     /// user menu 未登录也能打开（上游 `render_user_menu_button` 只看
@@ -3294,15 +3361,15 @@ mod tests {
         let _ = app.update(pressed(Key::Named(Named::ArrowRight), Modifiers::default()));
         assert_eq!(
             app.menu.as_ref().map(|menu| menu.source),
-            Some(MenuSource::MenuBar(title_bar::MenuKind::File)),
-            "Help 往右绕回 File"
+            Some(MenuSource::MenuBar(title_bar::MenuKind::App)),
+            "Help 往右绕回 App（第一个菜单）"
         );
 
         let _ = app.update(pressed(Key::Named(Named::ArrowLeft), Modifiers::default()));
         assert_eq!(
             app.menu.as_ref().map(|menu| menu.source),
             Some(MenuSource::MenuBar(title_bar::MenuKind::Help)),
-            "File 往左绕到 Help"
+            "App 往左绕到 Help"
         );
     }
 
