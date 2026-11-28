@@ -29,7 +29,7 @@ use aa_terminal_core::{
 };
 use aa_terminal_core::{PtyEvent, TerminalEvent as Event, WindowSize};
 use aa_terminal_iced::{TerminalSearch, hsla_to_color};
-use aa_ui_iced::{ContextMenu, ContextMenuEntry, WindowControl};
+use aa_ui_iced::{ContextMenu, ContextMenuEntry, WindowButtonLayout, WindowControl};
 use chrono::Utc;
 use iced::keyboard::Key;
 use iced::{Subscription, Task, event, window};
@@ -1167,6 +1167,9 @@ impl App {
                 Message::TitleBar,
             ))
             .window_controls(true)
+            // 跟随系统的按钮布局（KDE kwinrc / GNOME gsettings，启动时读一次）：
+            // 用户的 KWin 是 ButtonsOnLeft=XAI —— 三键在左，不跟随就会画错边。
+            .button_layout(WindowButtonLayout::read_from_system())
             .on_drag(Message::DragWindow)
             .on_window_control(Message::WindowControl)
             .into_element();
